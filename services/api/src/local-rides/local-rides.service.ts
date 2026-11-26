@@ -103,7 +103,7 @@ export class LocalRidesService {
         userId: data.userId || "dummy-user-id",
         pickup: data.pickup,
         drop: data.drop,
-        vehicleType: data.vehicleType,
+        vehicleType: (data.vehicleType?.toUpperCase() as any) || 'BIKE',
         price: estimatedFare,
         status: 'REQUESTED',
       },

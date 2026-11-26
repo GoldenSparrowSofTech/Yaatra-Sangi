@@ -50,10 +50,10 @@ export class TenantOwnershipGuard implements CanActivate {
     }
 
     const paramName = options.paramName || 'id';
-    const targetResourceId = req.params?.[paramName] || req.body?.[paramName];
+    const targetResourceId = req.params?.[paramName] || req.body?.[paramName] || req.query?.[paramName];
 
-    // If param is directly a user ID, verify user matches
-    if (paramName === 'userId' && targetResourceId && targetResourceId !== user.id) {
+    // If param is directly a user ID or owner ID, verify user matches authenticated identity
+    if ((paramName === 'userId' || paramName === 'ownerId') && targetResourceId && targetResourceId !== user.id) {
       throw new ForbiddenException('Access denied: You cannot access or modify another tenant or user resource');
     }
 

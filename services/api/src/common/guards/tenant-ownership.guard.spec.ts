@@ -1,10 +1,10 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { Reflector } from '@nestjs/core';
 import { TenantOwnershipGuard, TENANT_RESOURCE_KEY } from './tenant-ownership.guard.js';
 import { Role } from '../../auth/enums/role.enum.js';
 import { ForbiddenException } from '@nestjs/common';
 
-describe('TenantOwnershipGuard', () => {
+describe('TenantOwnershipGuard — Multi-Identity & IDOR Isolation', () => {
   let guard: TenantOwnershipGuard;
   let reflector: Reflector;
 
@@ -13,12 +13,14 @@ describe('TenantOwnershipGuard', () => {
     guard = new TenantOwnershipGuard(reflector);
   });
 
-  const createMockContext = (user: any, params: any = {}) => {
+  const createMockContext = (user: any, params: any = {}, body: any = {}, query: any = {}) => {
     return {
       switchToHttp: () => ({
         getRequest: () => ({
           user,
           params,
+          body,
+          query,
         }),
       }),
       getHandler: () => ({}),
@@ -44,27 +46,51 @@ describe('TenantOwnershipGuard', () => {
     expect(guard.canActivate(context)).toBe(true);
   });
 
-  it('should allow access if user ID matches requested resource user ID', () => {
-    vi.spyOn(reflector, 'getAllAndOverride').mockReturnValue({ paramName: 'userId' });
-    const context = createMockContext({ id: 'user-123', role: Role.HOTEL_OWNER }, { userId: 'user-123' });
-    expect(guard.canActivate(context)).toBe(true);
-  });
-
   it('should allow access if user is ADMIN', () => {
     vi.spyOn(reflector, 'getAllAndOverride').mockReturnValue({ paramName: 'userId' });
     const context = createMockContext({ id: 'admin-2', role: Role.ADMIN }, { userId: 'managed-tenant' });
     expect(guard.canActivate(context)).toBe(true);
   });
 
-  it('should block IDOR attempt when user ID does not match resource owner', () => {
+  it('should allow access when User A accesses their own resource', () => {
     vi.spyOn(reflector, 'getAllAndOverride').mockReturnValue({ paramName: 'userId' });
-    const context = createMockContext({ id: 'attacker-1', role: Role.HOTEL_OWNER }, { userId: 'victim-2' });
-    expect(() => guard.canActivate(context)).toThrow('Access denied');
+    const context = createMockContext({ id: 'user-a-111', role: Role.TRAVELLER }, { userId: 'user-a-111' });
+    expect(guard.canActivate(context)).toBe(true);
   });
 
-  it('should block IDOR attempt when staff member attempts to access another tenant resource', () => {
+  it('should block IDOR: User A attempting to access User B resource (URL param)', () => {
+    vi.spyOn(reflector, 'getAllAndOverride').mockReturnValue({ paramName: 'userId' });
+    const context = createMockContext({ id: 'user-a-111', role: Role.TRAVELLER }, { userId: 'user-b-222' });
+    expect(() => guard.canActivate(context)).toThrow(ForbiddenException);
+  });
+
+  it('should block IDOR: User A attempting to modify User B resource (Request Body)', () => {
+    vi.spyOn(reflector, 'getAllAndOverride').mockReturnValue({ paramName: 'userId' });
+    const context = createMockContext({ id: 'user-a-111', role: Role.TRAVELLER }, {}, { userId: 'user-b-222' });
+    expect(() => guard.canActivate(context)).toThrow(ForbiddenException);
+  });
+
+  it('should block IDOR: Business A (Hotel A) attempting to access Business B (Hotel B) data', () => {
+    vi.spyOn(reflector, 'getAllAndOverride').mockReturnValue({ paramName: 'ownerId' });
+    const context = createMockContext({ id: 'business-a-owner', role: Role.HOTEL_OWNER }, { ownerId: 'business-b-owner' });
+    expect(() => guard.canActivate(context)).toThrow(ForbiddenException);
+  });
+
+  it('should block IDOR: Business A attempting to update Business B data via body tampering', () => {
+    vi.spyOn(reflector, 'getAllAndOverride').mockReturnValue({ paramName: 'ownerId' });
+    const context = createMockContext({ id: 'business-a-owner', role: Role.HOTEL_OWNER }, {}, { ownerId: 'business-b-owner' });
+    expect(() => guard.canActivate(context)).toThrow(ForbiddenException);
+  });
+
+  it('should block IDOR: Staff member attempting to access unrelated business tenant', () => {
     vi.spyOn(reflector, 'getAllAndOverride').mockReturnValue({ paramName: 'userId' });
     const context = createMockContext({ id: 'staff-1', role: Role.HOTEL_STAFF }, { userId: 'other-hotel-owner' });
-    expect(() => guard.canActivate(context)).toThrow('Access denied');
+    expect(() => guard.canActivate(context)).toThrow(ForbiddenException);
+  });
+
+  it('should block IDOR: Attacker supplying target ownerId via query string', () => {
+    vi.spyOn(reflector, 'getAllAndOverride').mockReturnValue({ paramName: 'ownerId' });
+    const context = createMockContext({ id: 'attacker-1', role: Role.TRAVELLER }, {}, {}, { ownerId: 'victim-owner' });
+    expect(() => guard.canActivate(context)).toThrow(ForbiddenException);
   });
 });
